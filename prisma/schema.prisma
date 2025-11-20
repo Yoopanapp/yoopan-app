@@ -1,0 +1,61 @@
+// Fichier: prisma/schema.prisma
+
+// Configuration de la connexion à ta base de données
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+  previewFeatures = ["driverAdapters"] 
+}
+
+// Table 1 : Les Magasins (Store) - Définition minimale
+model Store {
+  id           Int      @id @default(autoincrement())
+  name         String   @db.VarChar(50) // Carrefour, Leclerc, etc.
+  postal_code  String   @db.VarChar(10) // 75001, 77000, etc.
+  type         String   @db.VarChar(50) // Drive, Hypermarche
+  is_active    Boolean  @default(true)
+  storeProducts StoreProduct[]
+}
+
+// Fichier: prisma/schema.prisma (Suite)
+
+// Table 2 : Les Produits Génériques YooPan
+model Product {
+  id              Int      @id @default(autoincrement())
+  generic_name    String   @db.VarChar(255) // Lait Demi-écrémé 1L
+  brand           String?  @db.VarChar(100)
+  category        String   @db.VarChar(100) // Laitages
+  ean_code        String?  @db.VarChar(13)
+  storeProducts   StoreProduct[] // Relation vers les prix spécifiques
+}
+
+// Table 3 : Le Mapping Magasin/Produit (Ce que le scraper trouve)
+model StoreProduct {
+  id              Int            @id @default(autoincrement())
+  product_id      Int
+  store_id        Int
+  store_sku       String?        @db.VarChar(100) // Référence interne Carrefour/Leclerc
+  store_name      String         @db.VarChar(255)
+  price           Decimal          @db.Decimal(10, 2)
+  promo_price     Decimal         @db.Decimal(10, 2)
+  is_promo        Boolean        @default(false)
+  last_updated    DateTime       @updatedAt
+  product         Product        @relation(fields: [product_id], references: [id])
+  store           Store          @relation(fields: [store_id], references: [id])
+  priceHistory    PriceHistory[] // Relation vers l'historique
+  
+  @@unique([store_id, store_sku]) // Un produit est unique dans un magasin
+}
+
+// Table 4 : L'Historique des Prix (Pour l'IA)
+model PriceHistory {
+  id               Int            @id @default(autoincrement())
+  store_product_id Int
+  price            Decimal          @db.Decimal(10, 2)
+  date_recorded    DateTime       @default(now())
+  storeProduct     StoreProduct   @relation(fields: [store_product_id], references: [id])
+}
