@@ -1,4 +1,4 @@
-// Fichier: app/api/ingestion/route.ts - Logique finale avec SQL (Réactivée)
+// Fichier: app/api/ingestion/route.ts - Logique finale avec SQL (Correction promo_price)
 
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db'; 
@@ -11,13 +11,12 @@ interface ScrapedProduct {
 }
 
 export async function POST(request: Request) {
-  // Déclaration du client pour la portée
   let client: PoolClient | null = null; 
 
   try {
     const productsToProcess: ScrapedProduct[] = await request.json(); 
     
-    // OUVERTURE DE LA CONNEXION (sur le serveur Vercel, ça doit marcher !)
+    // La connexion au Pooler est réussie sur Vercel !
     client = await db.connect(); 
     
     console.log(`[INGESTION] Traitement de ${productsToProcess.length} produits via Pure SQL...`);
@@ -40,7 +39,6 @@ export async function POST(request: Request) {
             storeId = storeResult.rows[0].id;
         }
 
-
         // --- 2. Trouver ou Créer le Produit Générique (Product) ---
         let productResult = await client.query('SELECT id FROM "Product" WHERE generic_name = $1', [productData.name]);
         let productId;
@@ -57,18 +55,21 @@ export async function POST(request: Request) {
         
         // --- 3. Insérer/Mettre à Jour le Prix Spécifique (StoreProduct) ---
         const priceValue = parseFloat(productData.price.toString());
+        // FIX CRUCIAL: Utiliser le prix normal comme prix promo par défaut pour éviter l'erreur NOT NULL.
+        const promoPriceValue = priceValue; 
         const storeSku = productData.name; 
 
         const upsertQuery = `
-            INSERT INTO "StoreProduct" (store_id, product_id, store_sku, store_name, price, "last_updated", is_promo) 
-            VALUES ($1, $2, $3, $4, $5, NOW(), FALSE)
+            INSERT INTO "StoreProduct" (store_id, product_id, store_sku, store_name, price, promo_price, "last_updated", is_promo) 
+            VALUES ($1, $2, $3, $4, $5, $6, NOW(), FALSE)
             ON CONFLICT (store_id, store_sku) DO UPDATE 
             SET price = EXCLUDED.price, 
+                promo_price = EXCLUDED.promo_price,       
                 "last_updated" = EXCLUDED."last_updated"
             RETURNING id;
         `;
         const updatedProductPrice = await client.query(upsertQuery, 
-            [storeId, productId, storeSku, productData.name, priceValue]
+            [storeId, productId, storeSku, productData.name, priceValue, promoPriceValue] // On passe $6 avec promoPriceValue
         );
         const storeProductId = updatedProductPrice.rows[0].id;
 
@@ -84,7 +85,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ 
       success: true, 
-      message: `${productsToProcess.length} produits insérés/mis à jour via SQL.`,
+      message: `✅ Succès de l'insertion SQL : ${productsToProcess.length} produits insérés/mis à jour.`,
       received_count: productsToProcess.length
     });
 
@@ -93,12 +94,11 @@ export async function POST(request: Request) {
     
     return NextResponse.json({ 
       success: false, 
-      message: "Échec de l'insertion DB. Problème de connexion Vercel/Supabase.",
+      message: "Échec de l'insertion DB. Une contrainte SQL n'est pas respectée.",
       error: error instanceof Error ? error.message : "Erreur inconnue"
     }, { status: 500 });
 
   } finally {
-    // Libérer la connexion (si elle a été établie)
     if (client) client.release(); 
   }
 }
